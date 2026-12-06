@@ -251,6 +251,12 @@ h2 .en{margin-right:.45em}
 .ib{color:var(--accent)}
 .set.done .tick{background:var(--ok);border-color:var(--ok);color:var(--ok-ink)}
 .set.done .step{border-color:var(--ok-line)}
+.set-more{display:flex;gap:8px;margin-top:2px}
+.set-more .btn{flex:1;border-style:dashed;color:var(--muted)}
+.set-more .add,.sum-add{color:var(--accent)}
+.set-more b,.sum-add b{font-family:var(--f-display);font-size:20px;line-height:1;font-weight:600}
+.sum-add{display:none}
+.ex.is-done .sum-add{display:inline-flex;align-items:center;gap:6px;margin:-6px 14px 14px;min-height:36px;padding:0 12px;border-radius:11px;border:1px dashed var(--line);background:var(--s2);font-size:13.5px;font-weight:600}
 .sum-line{display:none}
 .ex.is-done .ex-body{display:none}
 .ex.is-done .ex-n{background:var(--ok);color:var(--ok-ink)}
@@ -709,6 +715,8 @@ function bodyMap(pri,sec){
 const LS_KEY='gymlog.v1';
 function defaultSettings(){return {u:0,start:DEFAULT_START,sound:true,vibrate:true,awake:true,height:PROFILE.height,restAll:0,restBy:{}};}
 function defaultState(){const w={};w[SEED_DATE]={kg:PROFILE.startWeight,u:1};return {v:1,sessions:{},habits:{},weights:w,settings:defaultSettings()};}
+/* sets per exercise: the plan's number (usually 3); the user can add more with «أضف جولة» up to MAXSETS */
+const MAXSETS=10;
 function normalize(s){
   const out=defaultState();
   if(!s||typeof s!=='object') return out;
@@ -721,8 +729,9 @@ function normalize(s){
     if(v.warm&&typeof v.warm==='object') ['walk','mob','w1','w2'].forEach(x=>{o.warm[x]=!!v.warm[x];});
     if(v.ex&&typeof v.ex==='object') for(const id in v.ex){
       if(!EX[id]||!Array.isArray(v.ex[id])) continue;
-      o.ex[id]=v.ex[id].slice(0,6).map(x=>x&&typeof x==='object'?{w:num(x.w),r:num(x.r),d:x.d?1:0}:null);
+      o.ex[id]=v.ex[id].slice(0,MAXSETS).map(x=>x&&typeof x==='object'?{w:num(x.w),r:num(x.r),d:x.d?1:0}:null);
     }
+    if(v.xs&&typeof v.xs==='object') for(const id in v.xs){const n=Math.round(+v.xs[id]);if(EX[id]&&n>=1&&n<=MAXSETS){o.xs=o.xs||{};o.xs[id]=n;}}
     out.sessions[k]=o;
   }
   if(s.habits&&typeof s.habits==='object') for(const k in s.habits){
@@ -767,6 +776,8 @@ const touch=s=>{s.u=now();};
 function programWeek(date){const st=weekStart(state.settings.start||DEFAULT_START);return Math.floor(daysBetween(st,date)/7)+1;}
 const weekLabel=date=>Math.max(1,programWeek(date));
 const doneSets=a=>(a||[]).filter(x=>x&&x.d);
+function setCount(id,sess){const a=(sess&&sess.ex&&sess.ex[id])||[],x=+(sess&&sess.xs&&sess.xs[id])||0;return Math.min(MAXSETS,Math.max(EX[id].sets,x,a.length));}
+function itemSets(it,sess){return Math.max(...itemIds(it).map(id=>setCount(id,sess)));}
 function lastPerf(id,before){
   let best=null;
   for(const k in state.sessions){
@@ -828,12 +839,12 @@ function fmtSets(ex,sets){
   return sets.map(s=>fmtW(s.w)+'×'+fmtW(s.r)).join(' · ');
 }
 function itemIds(it){return it.ss?it.ss:[it.ex];}
-function itemTotal(it){return itemIds(it).reduce((a,id)=>a+EX[id].sets,0);}
-function itemDone(it,sess){return itemIds(it).reduce((a,id)=>a+Math.min(EX[id].sets,doneSets(sess&&sess.ex&&sess.ex[id]).length),0);}
-function itemComplete(it,sess){return itemDone(it,sess)>=itemTotal(it);}
+function itemTotal(it,sess){return itemIds(it).length*itemSets(it,sess);}
+function itemDone(it,sess){const n=itemSets(it,sess);return itemIds(it).reduce((a,id)=>a+doneSets(((sess&&sess.ex&&sess.ex[id])||[]).slice(0,n)).length,0);}
+function itemComplete(it,sess){return itemDone(it,sess)>=itemTotal(it,sess);}
 function sessProgress(s,day){
   const p=PLAN[day||(s&&s.day)]; if(!p||!p.items) return {done:0,total:0};
-  let done=0,total=0; p.items.forEach(it=>{total+=itemTotal(it);done+=itemDone(it,s);});
+  let done=0,total=0; p.items.forEach(it=>{total+=itemTotal(it,s);done+=itemDone(it,s);});
   return {done,total};
 }
 function estMin(p){
@@ -1100,7 +1111,8 @@ function exDyn(it,i,sess){
   const id=it.ex,ex=EX[id],tired=!!(sess&&sess.tired);
   const last=lastPerf(id,ui.date),sg=suggest(ex,last,tired),sets=(sess&&sess.ex&&sess.ex[id])||[];
   let h=lastLine(ex,last)+`<p class="sug ${sg.cls}">${esc(sg.text)}</p><div class="sets">${setHead(ex)}`;
-  h+=range(ex.sets).map(k=>setRow(i,id,ex,k,sets,sg,last)).join('')+'</div>';
+  const n=setCount(id,sess);
+  h+=range(n).map(k=>setRow(i,id,ex,k,sets,sg,last)).join('')+'</div>'+setMore(i,n,ex.sets);
   if(allTop(sets,ex)) h+=readyBanner(ex);
   return h;
 }
@@ -1109,10 +1121,14 @@ function ssDyn(it,i,sess){
   const parts=it.ss.map(id=>{const ex=EX[id],last=lastPerf(id,ui.date);return {id,ex,last,sg:suggest(ex,last,tired),sets:(sess&&sess.ex&&sess.ex[id])||[]};});
   let h=parts.map(p=>`<div class="sspart"><h4>${esc(p.ex.ar)}</h4>${lastLine(p.ex,p.last)}<p class="sug ${p.sg.cls}">${esc(p.sg.text)}</p></div>`).join('');
   h+='<div class="sets">'+setHead(parts[0].ex);
-  range(3).forEach(k=>{h+=`<div class="round">الجولة ${k+1}: ${esc(parts[0].ex.short)} ثم ${esc(parts[1].ex.short)} بدون راحة</div>`;parts.forEach(p=>{h+=setRow(i,p.id,p.ex,k,p.sets,p.sg,p.last,p.ex.short);});});
-  h+='</div>';
+  const n=itemSets(it,sess);
+  range(n).forEach(k=>{h+=`<div class="round">الجولة ${k+1}: ${esc(parts[0].ex.short)} ثم ${esc(parts[1].ex.short)} بدون راحة</div>`;parts.forEach(p=>{h+=setRow(i,p.id,p.ex,k,p.sets,p.sg,p.last,p.ex.short);});});
+  h+='</div>'+setMore(i,n,Math.max(...parts.map(p=>p.ex.sets)));
   parts.forEach(p=>{if(allTop(p.sets,p.ex))h+=readyBanner(p.ex,true);});
   return h;
+}
+function setMore(i,n,base){
+  return `<div class="set-more">${n<MAXSETS?`<button type="button" class="btn sm add" data-act="addset" data-i="${i}"><b aria-hidden="true">+</b>أضف جولة</button>`:''}${n>base?`<button type="button" class="btn sm" data-act="delset" data-i="${i}">احذف الجولة ${n}</button>`:''}</div>`;
 }
 function summaryText(it,sess){
   return itemIds(it).map(id=>{const s=doneSets(sess&&sess.ex&&sess.ex[id]);return (it.ss?EX[id].short+': ':'')+fmtSets(EX[id],s);}).map(esc).join(' — ');
@@ -1129,6 +1145,7 @@ function exCard(it,i,sess){
      <button type="button" class="ex-t" data-act="open" data-i="${i}" aria-expanded="${!collapsed}"><span class="h3">${esc(title)}</span><span class="en" dir="ltr">${esc(en)}</span></button>
      <button type="button" class="hist" data-act="hist" data-ex="${ids.join(',')}" aria-label="سجل وتطور ${esc(title)}">${IC.chart}</button></div>
    <button type="button" class="sum-line" data-act="open" data-i="${i}">${IC.check}<span class="sv">${summaryText(it,sess)}</span></button>
+   <button type="button" class="sum-add" data-act="addset" data-i="${i}"><b aria-hidden="true">+</b>أضف جولة</button>
    <div class="ex-body">
      <div class="chips"><span class="chip mus">${esc(it.ss?'الذراعين':ex.mus)}</span><span class="chip">${it.ss?`3 × ${ex.min}–${ex.max} لكل تمرين`:schemeText(ex)}</span><button type="button" class="chip tap" data-act="restpick" data-key="${rk}" aria-label="غيّر وقت الراحة">راحة <b data-restchip="${rk}">${fmtRest(rest)}</b>${it.ss?' بعد الاثنين':''}<i></i></button>${!it.ss&&ex.note?`<span class="chip note">${esc(ex.note)}</span>`:''}</div>
      <div class="shots${it.ss?' two':''}">${exs.map(e=>shot(e.fig,e.ar)+(it.ss?`<p class="shot-cap">${esc(e.ar)}</p>`:'')).join('')}</div>
@@ -1185,7 +1202,7 @@ function workoutView(){
   const notToday=ui.day!==dayKeyOf(ui.date);
   let h=`<section class="hero"><div class="hero-top"><span class="eyebrow">${DAY_AR[ui.day]} · ${fmtDate(ui.date)}</span><span class="pill">الأسبوع ${weekLabel(ui.date)}</span></div>
    <h1>${esc(p.t)}<span class="en" dir="ltr">${esc(p.en)}</span></h1>
-   <p class="meta">${p.items.length} تمارين · ${p.items.reduce((a,it)=>a+itemTotal(it),0)} جولة · حوالي ${estMin(p)} دقيقة${p.note?' · '+esc(p.note):''}</p>
+   <p class="meta">${p.items.length} تمارين · ${p.items.reduce((a,it)=>a+itemTotal(it,sess),0)} جولة · حوالي ${estMin(p)} دقيقة${p.note?' · '+esc(p.note):''}</p>
    ${notToday?`<p class="note">تعرض خطة ${DAY_AR[ui.day]}، واللي تسجله ينحفظ بتاريخ اليوم.</p>`:''}
    <p class="rules"><b>كل الجولات:</b> وقف قبل الفشل بعدتين (RIR 2)، وتنفّس بانتظام بدون حبس النفس.</p>
    <div class="prog"><div class="bar"><i id="hpBar" style="width:${pct}%"></i></div><span class="tnum" id="hpTxt">${pr.done}/${pr.total}</span></div>
@@ -1368,9 +1385,9 @@ function stepSet(row,f,dir){
 function nextHint(c,complete){
   const p=PLAN[ui.day], sess=getSess(false);
   if(!complete){
-    if(c.it.ss) return c.k+1<3?`التالي: الجولة ${c.k+2} من 3`:'';
-    const sets=(sess.ex[c.id]||[]); let n=0; while(n<c.ex.sets&&sets[n]&&sets[n].d) n++;
-    return n<c.ex.sets?`التالي: الجولة ${n+1} من ${c.ex.sets}`:'';
+    if(c.it.ss){const t=itemSets(c.it,sess);return c.k+1<t?`التالي: الجولة ${c.k+2} من ${t}`:'';}
+    const t=setCount(c.id,sess), sets=(sess.ex[c.id]||[]); let n=0; while(n<t&&sets[n]&&sets[n].d) n++;
+    return n<t?`التالي: الجولة ${n+1} من ${t}`:'';
   }
   const nx=p.items[c.i+1];
   if(nx) return 'التالي: '+(nx.ss?'سوبر سيت ذراع':EX[nx.ex].ar);
@@ -1398,6 +1415,19 @@ function afterDone(c){
       if(nx) nx.scrollIntoView({behavior:RM?'auto':'smooth',block:'start'});
     },900);
   }
+}
+function changeSets(i,dir){
+  const it=PLAN[ui.day].items&&PLAN[ui.day].items[i]; if(!it) return;
+  const sess=getSess(true), ids=itemIds(it), n=itemSets(it,sess), base=Math.max(...ids.map(id=>EX[id].sets));
+  if(dir>0&&n>=MAXSETS){toast('أقصى شي '+MAXSETS+' جولات');return;}
+  if(dir<0){
+    if(n<=base) return;
+    if(ids.some(id=>{const x=(sess.ex[id]||[])[n-1];return x&&x.d;})){toast('الجولة '+n+' مسجّلة، شيل علامة ✓ عنها أول');return;}
+  }
+  const m=n+dir; sess.xs=sess.xs||{};
+  ids.forEach(id=>{sess.xs[id]=m;const a=sess.ex[id];if(a&&a.length>m)a.length=m;});
+  touch(sess); commit(); refreshItem(i);
+  if(dir>0){const row=document.querySelector('#card-'+i+' .set[data-k="'+(m-1)+'"]');if(row)row.scrollIntoView({behavior:RM?'auto':'smooth',block:'center'});}
 }
 function holdSet(row){
   const c=rowCtx(row), v=rowVals(row), target=v.r||c.ex.min;
@@ -1430,6 +1460,8 @@ document.addEventListener('click',e=>{
     case 'dec': case 'inc': stepSet(el.closest('.set'),el.closest('.step').dataset.f,act==='inc'?1:-1); break;
     case 'tick': tickSet(el.closest('.set')); break;
     case 'hold': holdSet(el.closest('.set')); break;
+    case 'addset': changeSets(+el.dataset.i,1); break;
+    case 'delset': changeSets(+el.dataset.i,-1); break;
     case 'hist': openHistory(el.dataset.ex.split(',')); break;
     case 'walk': {
       const min=+el.dataset.min||20, mark=el.dataset.mark;
