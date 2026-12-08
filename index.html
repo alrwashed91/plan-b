@@ -14,6 +14,7 @@
 .pb-upd .go{background:#08080A;color:#FFD60A}.pb-upd .no{background:transparent;color:#08080A;padding:8px 6px}</style>
 </head><body>
 <title>Plan B</title>
+<meta name="claude:search" content="A personal gym training tracker in Arabic with a dark black and yellow look. Pick a day of the week to see its machine workout, watch a short clip of each exercise, log weight and reps per set, run rest timers, and review past workouts week by week. Also tracks body weight and daily habits.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="theme-color" content="#08080A">
 <link rel="stylesheet" href="fonts/fonts.css">
@@ -113,6 +114,11 @@ ul{margin:0;padding:0;list-style:none}
 .day .dot.fin{background:var(--ok);box-shadow:0 0 0 2px var(--ok-bg)}
 .day.today .dd{color:var(--accent)}
 .day.on{background:var(--s3);border-color:var(--accent)}
+.wkbar{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.wkbar span{flex:1;text-align:center;font-variant-numeric:tabular-nums}
+.wkb{width:44px;height:36px;display:grid;place-items:center;border-radius:10px;background:var(--s1);border:1px solid var(--line);color:var(--text)}
+.wkb svg{width:18px;height:18px}
+.wkb:disabled{opacity:.3}
 
 /* Hero */
 .hero{position:relative;overflow:hidden;padding:16px;border-radius:20px;background:linear-gradient(165deg,var(--s2),var(--s1) 70%);border:1px solid var(--line);display:grid;gap:4px}
@@ -765,7 +771,7 @@ const alive=r=>r&&!r.del;
 
 /* ================= domain logic ================= */
 const ui={tab:'today',date:todayISO(),day:null,open:{},resetArm:0};
-ui.day=dayKeyOf(ui.date);
+ui.day=dayKeyOf(ui.date); ui.today=ui.date;
 const sessKey=(d,k)=>d+':'+k;
 function getSess(create){
   const k=sessKey(ui.date,ui.day); let s=state.sessions[k];
@@ -773,6 +779,35 @@ function getSess(create){
   return alive(s)?s:null;
 }
 const touch=s=>{s.u=now();};
+/* how much was logged in a session (0 = nothing) */
+function sessScore(s){
+  if(!alive(s)) return 0;
+  let n=(s.fin?5:0)+(s.cardio?2:0)+(s.hiit?2:0);
+  for(const id in (s.ex||{})) (s.ex[id]||[]).forEach(x=>{if(x){if(x.d)n+=10;else if((x.w!==''&&x.w!=null)||(x.r!==''&&x.r!=null))n+=1;}});
+  for(const k in (s.warm||{})) if(s.warm[k]) n+=1;
+  return n;
+}
+/* the workout logged for plan day k in the week starting ws (whatever date it was logged on) */
+function loggedFor(ws,k){
+  const we=addDays(ws,6); let best=null,bs=0;
+  for(const key in state.sessions){
+    const s=state.sessions[key]; if(!alive(s)||s.day!==k||!isISO(s.date)||s.date<ws||s.date>we) continue;
+    const sc=sessScore(s); if(sc>bs||(sc>0&&sc===bs&&s.date>best.date)){best=s;bs=sc;}
+  }
+  return best;
+}
+/* open day k of week ws: its logged workout if there is one; otherwise its plan, logged today
+   (this week) or on its own date (a past week, or a rest day) */
+function openDay(ws,k){
+  const t=todayISO(), s=loggedFor(ws,k);
+  ui.day=k; ui.open={};
+  ui.date=s?s.date:(PLAN[k].kind==='rest'||ws!==weekStart(t))?addDays(ws,DAY_KEYS.indexOf(k)):t;
+}
+function firstWeek(){
+  let f=weekStart(state.settings.start||DEFAULT_START);
+  for(const k in state.sessions){const s=state.sessions[k];if(alive(s)&&isISO(s.date)&&s.date<f&&sessScore(s)>0)f=weekStart(s.date);}
+  return f;
+}
 function programWeek(date){const st=weekStart(state.settings.start||DEFAULT_START);return Math.floor(daysBetween(st,date)/7)+1;}
 const weekLabel=date=>Math.max(1,programWeek(date));
 const doneSets=a=>(a||[]).filter(x=>x&&x.d);
@@ -1159,8 +1194,10 @@ function exCard(it,i,sess){
 
 /* ================= today view ================= */
 function dayStrip(){
-  const tk=dayKeyOf(ui.date), ws=weekStart(ui.date), sum=weekSummary(ui.date);
-  return `<nav class="days" aria-label="أيام الأسبوع">${DAY_KEYS.map((k,idx)=>{
+  const t=todayISO(), cw=weekStart(t), ws=weekStart(ui.date), sum=weekSummary(ui.date), tk=ws===cw?dayKeyOf(t):'';
+  const canPrev=ws>firstWeek(), canNext=ws<cw, pw=programWeek(ws);
+  const bar=canPrev||canNext?`<div class="wkbar"><button type="button" class="wkb" data-act="wk" data-dir="-1" aria-label="الأسبوع اللي قبل"${canPrev?'':' disabled'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><span>${pw>=1?'الأسبوع '+pw:'قبل البرنامج'} · ${fmtDate(ws)} – ${fmtDate(addDays(ws,6))}</span><button type="button" class="wkb" data-act="wk" data-dir="1" aria-label="الأسبوع اللي بعده"${canNext?'':' disabled'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button></div>`:'';
+  return bar+`<nav class="days" aria-label="أيام الأسبوع">${DAY_KEYS.map((k,idx)=>{
     const d=addDays(ws,idx), fin=sum.status[k]==='f';
     return `<button type="button" class="day${k===ui.day?' on':''}${k===tk?' today':''}" data-act="day" data-day="${k}" aria-pressed="${k===ui.day}" aria-label="${DAY_AR[k]}: ${esc(PLAN[k].t)}"><span class="dn">${DAY_SHORT[k]}</span><span class="dd">${parseISO(d).getDate()}</span><i class="dot ${PLAN[k].kind}${fin?' fin':''}"></i></button>`;
   }).join('')}</nav>`;
@@ -1199,11 +1236,13 @@ function hiitCard(sess){
 function workoutView(){
   const p=PLAN[ui.day], sess=getSess(false), tired=!!(sess&&sess.tired);
   const pr=sessProgress(sess,ui.day), pct=pr.total?Math.round(pr.done/pr.total*100):0;
-  const notToday=ui.day!==dayKeyOf(ui.date);
+  const past=ui.date!==todayISO(), wd=dayKeyOf(ui.date);
+  const note=past?(sessScore(sess)>0?`تمرين ${DAY_AR[ui.day]} اللي سجلته ${wd!==ui.day?'يوم '+DAY_AR[wd]+' ':''}${fmtDate(ui.date)}. تقدر تعدّل عليه.`:`ما سجلت شي لهاليوم. اللي تسجله هني ينحفظ بتاريخ ${fmtDate(ui.date)}.`)
+    :ui.day!==wd?`تعرض خطة ${DAY_AR[ui.day]}، واللي تسجله ينحفظ بتاريخ اليوم.`:'';
   let h=`<section class="hero"><div class="hero-top"><span class="eyebrow">${DAY_AR[ui.day]} · ${fmtDate(ui.date)}</span><span class="pill">الأسبوع ${weekLabel(ui.date)}</span></div>
    <h1>${esc(p.t)}<span class="en" dir="ltr">${esc(p.en)}</span></h1>
    <p class="meta">${p.items.length} تمارين · ${p.items.reduce((a,it)=>a+itemTotal(it,sess),0)} جولة · حوالي ${estMin(p)} دقيقة${p.note?' · '+esc(p.note):''}</p>
-   ${notToday?`<p class="note">تعرض خطة ${DAY_AR[ui.day]}، واللي تسجله ينحفظ بتاريخ اليوم.</p>`:''}
+   ${note?`<p class="note">${esc(note)}${past?` <button type="button" class="link" data-act="goday">ارجع لتمرين اليوم</button>`:''}</p>`:''}
    <p class="rules"><b>كل الجولات:</b> وقف قبل الفشل بعدتين (RIR 2)، وتنفّس بانتظام بدون حبس النفس.</p>
    <div class="prog"><div class="bar"><i id="hpBar" style="width:${pct}%"></i></div><span class="tnum" id="hpTxt">${pr.done}/${pr.total}</span></div>
    <button type="button" class="switch${tired?' on':''}" data-act="tired" aria-pressed="${tired}"><span class="sw"></span><span class="lbl">يوم تعبان / استشفاء منخفض<small>نفس أوزان الأسبوع الماضي بدون ضغط</small></span></button></section>`;
@@ -1212,7 +1251,7 @@ function workoutView(){
   p.items.forEach((it,i)=>{h+=exCard(it,i,sess);});
   if(p.hiit) h+=hiitCard(sess);
   if(p.cardio) h+=cardioCard(p.cardio,sess);
-  h+=`<section class="finish">${sess&&sess.fin?`<div class="fin-done">${IC.check}<span>تم تسجيل تمرين اليوم</span><button type="button" class="link" data-act="unfinish">تراجع</button></div>`:`<button type="button" class="btn big primary" data-act="finish">إنهاء التمرين</button>`}</section>`;
+  h+=`<section class="finish">${sess&&sess.fin?`<div class="fin-done">${IC.check}<span>${past?'تم تسجيل تمرين '+DAY_AR[ui.day]:'تم تسجيل تمرين اليوم'}</span><button type="button" class="link" data-act="unfinish">تراجع</button></div>`:`<button type="button" class="btn big primary" data-act="finish">إنهاء التمرين</button>`}</section>`;
   return h;
 }
 function remindersCard(){
@@ -1361,7 +1400,7 @@ function refreshItem(i){
   card.querySelector('.sv').innerHTML=summaryText(it,sess);
   refreshHero();
 }
-function setTab(t){ui.tab=t;if(t==='today'){ui.date=todayISO();}render();window.scrollTo(0,0);}
+function setTab(t){if(t==='today'&&ui.date!==todayISO()){ui.date=todayISO();ui.day=dayKeyOf(ui.date);ui.open={};}ui.tab=t;render();window.scrollTo(0,0);}
 
 /* ================= set interactions ================= */
 function rowCtx(row){const i=+row.dataset.i,id=row.dataset.ex,k=+row.dataset.k;return {i,id,k,it:PLAN[ui.day].items[i],ex:EX[id]};}
@@ -1444,8 +1483,14 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]'); if(!el) return;
   const act=el.dataset.act;
   switch(act){
-    case 'day': ui.day=el.dataset.day; ui.open={}; render(); break;
-    case 'openday': ui.tab='today'; ui.date=todayISO(); ui.day=el.dataset.day; ui.open={}; render(); window.scrollTo(0,0); break;
+    case 'day': openDay(weekStart(ui.date),el.dataset.day); render(); break;
+    case 'wk': {
+      const t=todayISO(), cw=weekStart(t), nw=addDays(weekStart(ui.date),7*(+el.dataset.dir||0));
+      if(nw>cw||nw<firstWeek()) break;
+      if(nw===cw){ui.date=t;ui.day=dayKeyOf(t);ui.open={};} else openDay(nw,ui.day);
+      render(); break;
+    }
+    case 'openday': ui.tab='today'; openDay(weekStart(todayISO()),el.dataset.day); render(); window.scrollTo(0,0); break;
     case 'goday': ui.tab='today'; ui.date=todayISO(); ui.day=dayKeyOf(ui.date); ui.open={}; render(); window.scrollTo(0,0); break;
     case 'tired': {const s=getSess(true);s.tired=!s.tired;touch(s);commit();render();if(s.tired)toast('خذها بهدوء اليوم');break;}
     case 'warm': {const s=getSess(true);s.warm[el.dataset.k]=!s.warm[el.dataset.k];touch(s);commit();const y=window.scrollY;render();window.scrollTo(0,y);break;}
@@ -1522,7 +1567,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('focusin',e=>{if(e.target.matches&&e.target.matches('.set input,#wIn')){try{e.target.select();}catch(x){}}});
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState!=='visible') return;
-  if(todayISO()!==ui.date&&ov.hidden){const wasToday=ui.day===dayKeyOf(ui.date);ui.date=todayISO();if(wasToday)ui.day=dayKeyOf(ui.date);if(document.activeElement&&document.activeElement.tagName!=='INPUT')render();}
+  const tn=todayISO(); if(tn!==ui.today&&ov.hidden){const old=ui.today;ui.today=tn;if(ui.date===old){const wasToday=ui.day===dayKeyOf(old);ui.date=tn;if(wasToday)ui.day=dayKeyOf(tn);}if(document.activeElement&&document.activeElement.tagName!=='INPUT')render();}
   if(!restEl.hidden&&!RS.done) restTick();
   if(!ov.hidden) itTick();
   wakeCheck();
